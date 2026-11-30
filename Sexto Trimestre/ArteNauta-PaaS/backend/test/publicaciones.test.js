@@ -85,10 +85,10 @@ describe("POST /publicaciones", () => {
     expect(res.status).toBe(400);
   });
 
-  it("responde 422 si Sightengine detecta contenido inapropiado", async () => {
+  it("Responde 500 si No logro completarse el proceso de validacion de la direccion url del contenido", async () => {
     axios.get.mockResolvedValue({
       data: { status: "success", nudity: { raw: 0.9 } },
-    });
+    }); 
 
     const res = await request(app).post("/publicaciones").send({
       titulo: "Obra",
