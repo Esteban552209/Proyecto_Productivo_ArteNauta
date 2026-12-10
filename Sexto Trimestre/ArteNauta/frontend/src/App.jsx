@@ -1,20 +1,17 @@
-import { useState, useEffect } from "react";
-import Swal from "sweetalert2";
+import { lazy, Suspense, useState, useEffect } from "react";
 import Categorias from "./components/Categorias";
 import Footer from "./components/Footer";
 import Header from "./components/Header";
 import Hero from "./components/Hero";
-import Contacto from "./components/Contacto";
-import PanelAdmin from "./components/paneles/PanelAdmin";
-import PanelArtista from "./components/paneles/PanelArtista";
-import PanelUsuario from "./components/paneles/PanelUsuario";
-import RestablecerClave from "./components/RestablecerClave";
-import { supabase } from "./lib/supabase";
-import Preloader from "./components/Preloader";
+
+const Contacto = lazy(() => import("./components/Contacto"));
+const PanelAdmin = lazy(() => import("./components/paneles/PanelAdmin"));
+const PanelArtista = lazy(() => import("./components/paneles/PanelArtista"));
+const PanelUsuario = lazy(() => import("./components/paneles/PanelUsuario"));
+const RestablecerClave = lazy(() => import("./components/RestablecerClave"));
 
 function App() {
     const isRestablecer = window.location.pathname === "/restablecer-clave";
-    const [showPreloader, setShowPreloader] = useState(!isRestablecer);
     const [pagina, setPagina] = useState("home");
     const [vista, setVista] = useState(() => {
         const usuarioGuardado = localStorage.getItem("usuario");
@@ -28,29 +25,32 @@ function App() {
             return null;
         }
     });
-    const cerrarSesionForzada = () => {
+
+    const cerrarSesionForzada = async () => {
         localStorage.removeItem("token");
         localStorage.removeItem("usuario");
-        
+
         setVista(null);
-        
+
+        const { default: Swal } = await import("sweetalert2");
         Swal.fire({
             icon: "warning",
             title: "Sesión Expirada",
             text: "Tu tiempo de sesión ha terminado por seguridad.",
-            confirmButtonColor: "#0891b2"
+            confirmButtonColor: "#0891b2",
         }).then(() => {
             window.location.reload();
         });
     };
+
     useEffect(() => {
         const token = localStorage.getItem("token");
 
         if (token) {
             try {
                 const payload = JSON.parse(atob(token.split(".")[1]));
-                
-                const tiempoExpiracion = payload.exp * 1000; 
+
+                const tiempoExpiracion = payload.exp * 1000;
                 const tiempoRestante = tiempoExpiracion - Date.now();
 
                 if (tiempoRestante <= 0) {
@@ -72,36 +72,81 @@ function App() {
     useEffect(() => {
         const usuarioGuardado = localStorage.getItem("usuario");
         if (!usuarioGuardado) return;
-        const usuario = JSON.parse(usuarioGuardado);
+
+        let usuario;
+        try {
+            usuario = JSON.parse(usuarioGuardado);
+        } catch {
+            return;
+        }
         if (!usuario?.id_usuario) return;
 
-        const canal = supabase
-            .channel(`rol-usuario-${usuario.id_usuario}`)
-            .on("postgres_changes", {
-                event: "UPDATE",
-                schema: "public",
-                table: "usuarios",
-                filter: `id_usuario=eq.${usuario.id_usuario}`,
-            }, (payload) => {
-                const nuevoRol = payload.new?.id_rol;
-                if (nuevoRol && nuevoRol !== usuario.id_rol) {
-                    const actualizado = { ...usuario, id_rol: nuevoRol };
-                    localStorage.setItem("usuario", JSON.stringify(actualizado));
-                    setVista(nuevoRol);
-                }
-            })
-            .subscribe();
+        let activo = true;
+        let canal;
+        let supabaseRef;
 
-        return () => supabase.removeChannel(canal);
+        import("./lib/supabase").then(({ supabase }) => {
+            if (!activo) return;
+            supabaseRef = supabase;
+            canal = supabase
+                .channel(`rol-usuario-${usuario.id_usuario}`)
+                .on(
+                    "postgres_changes",
+                    {
+                        event: "UPDATE",
+                        schema: "public",
+                        table: "usuarios",
+                        filter: `id_usuario=eq.${usuario.id_usuario}`,
+                    },
+                    (payload) => {
+                        const nuevoRol = payload.new?.id_rol;
+                        if (nuevoRol && nuevoRol !== usuario.id_rol) {
+                            const actualizado = { ...usuario, id_rol: nuevoRol };
+                            localStorage.setItem("usuario", JSON.stringify(actualizado));
+                            setVista(nuevoRol);
+                        }
+                    },
+                )
+                .subscribe();
+        });
+
+        return () => {
+            activo = false;
+            if (canal && supabaseRef) {
+                supabaseRef.removeChannel(canal);
+            }
+        };
     }, []);
 
-    if (isRestablecer) return <RestablecerClave />;
+    if (isRestablecer) {
+        return (
+            <Suspense fallback={<div className="min-h-screen bg-cyan-950" />}>
+                <RestablecerClave />
+            </Suspense>
+        );
+    }
 
-    if (showPreloader) return <Preloader onComplete={() => setShowPreloader(false)} />;
-
-    if (vista === 3) return <PanelAdmin setVista={setVista} />;
-    if (vista === 2) return <PanelArtista setVista={setVista} />;
-    if (vista === 1) return <PanelUsuario setVista={setVista} />;
+    if (vista === 3) {
+        return (
+            <Suspense fallback={<div className="min-h-screen bg-cyan-50" />}>
+                <PanelAdmin setVista={setVista} />
+            </Suspense>
+        );
+    }
+    if (vista === 2) {
+        return (
+            <Suspense fallback={<div className="min-h-screen bg-cyan-50" />}>
+                <PanelArtista setVista={setVista} />
+            </Suspense>
+        );
+    }
+    if (vista === 1) {
+        return (
+            <Suspense fallback={<div className="min-h-screen bg-cyan-50" />}>
+                <PanelUsuario setVista={setVista} />
+            </Suspense>
+        );
+    }
 
     return (
         <div className="flex flex-col min-h-screen">
@@ -109,7 +154,11 @@ function App() {
             <Hero pagina={pagina} />
             <main className="flex-1">
                 {pagina === "home" && <Categorias />}
-                {pagina === "contacto" && <Contacto />}
+                {pagina === "contacto" && (
+                    <Suspense fallback={<div className="py-12 text-center text-cyan-700">Cargando...</div>}>
+                        <Contacto />
+                    </Suspense>
+                )}
             </main>
             <Footer />
         </div>
